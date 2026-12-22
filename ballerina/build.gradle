@@ -58,8 +58,14 @@ ballerina {
     packageOrganization = packageOrg
     module = packageName
     langVersion = ballerinaLangVersion
-    testCoverageParam = "--code-coverage --coverage-format=xml"
+    testCoverageParam = "--code-coverage --coverage-format=xml --includes=io.ballerina.lib.solace.jms.*"
     platform = "java25"
+}
+
+// The mock tracer cannot return spans in a GraalVM native image, so the tests that read spans run on the JVM only.
+if (project.hasProperty('balGraalVMTest')) {
+    def disabledGroups = [project.findProperty('disable'), 'observability-spans'].findAll { it }.join(',')
+    project.ext.set('disable', disabledGroups)
 }
 
 configurations {
@@ -222,8 +228,30 @@ task stopSolaceServer() {
     }
 }
 
+tasks.register('copyTestConfig') {
+    description = 'Copies the test configuration to tests/Config.toml, from which bal test reads it.'
+    def source = file("${project.projectDir}/tests/resources/config-test.toml")
+    def target = file("${project.projectDir}/tests/Config.toml")
+    inputs.file(source)
+    outputs.file(target)
+    // A Config.toml the build did not write is the developer's own: it is left alone
+    onlyIf { !target.exists() || target.text.startsWith(source.readLines().first()) }
+    doLast { target.text = source.text }
+}
+
+// The tests read their metrics and spans through ballerinai/observe, which the runtime only has once the stdlibs are copied
+updateTomlFiles.dependsOn copyStdlibs
+
 clean {
     delete 'build'
+    def testConfig = file("${project.projectDir}/tests/Config.toml")
+    def testConfigSource = file("${project.projectDir}/tests/resources/config-test.toml")
+    // Only the Config.toml that copyTestConfig wrote; one the developer wrote is kept
+    doFirst {
+        if (testConfig.exists() && testConfig.text.startsWith(testConfigSource.readLines().first())) {
+            project.delete(testConfig)
+        }
+    }
 }
 
 build.dependsOn unpackJballerinaTools
@@ -231,7 +259,9 @@ build.dependsOn copyToLib
 build.dependsOn ":${packageName}-native:build"
 build.dependsOn ":${packageName}-compiler-plugin:build"
 build.dependsOn generatePomFileForMavenPublication
+build.mustRunAfter copyTestConfig
 
+test.dependsOn copyTestConfig
 test.dependsOn ":${packageName}-native:build"
 test.dependsOn ":${packageName}-compiler-plugin:build"
 test.dependsOn unpackJballerinaTools
