@@ -38,6 +38,8 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.lang.reflect.Proxy;
+import java.util.List;
+import java.util.Map;
 
 import javax.jms.Connection;
 import javax.jms.JMSException;
@@ -264,6 +266,23 @@ public class SolaceJmsEventObserverTest {
     }
 
     @Test
+    public void testLateSpanOfAReleasedMessageIsDropped() throws JMSException {
+        SolaceJmsEventObserver observer = client(Settlement.EXPLICIT);
+        SolaceJmsPendingWork.SpanSource lost = new SolaceJmsPendingWork.SpanSource(Map.of(), Map.of(), Map.of());
+        SolaceJmsPendingWork.SpanSource kept = new SolaceJmsPendingWork.SpanSource(
+                Map.of("k", "v"), Map.of(), Map.of());
+        SolaceJmsPendingWork released = observer.received(text("a"));
+        observer.onEvent(new SolReconnectingEvent());
+        SolaceJmsPendingWork current = observer.received(text("b"));
+        observer.addSpanSource(released, lost);
+        observer.addSpanSource(current, kept);
+        observer.addSpanSource(null, lost);
+        // The acknowledgement settles only the second message, so it links to that one alone
+        Assert.assertEquals(observer.beginAcknowledge().spanSources(), List.of(kept));
+        Assert.assertNull(client(Settlement.ON_DELIVERY).received(text("a")));
+    }
+
+    @Test
     public void testDisabledListenerKeepsNoServices() {
         ObservabilityTestSupport.disableMetrics();
         SolaceJmsEventObserver listener = SolaceJmsEventObserver.forListener(URL);
@@ -383,7 +402,7 @@ public class SolaceJmsEventObserverTest {
         Assert.assertNull(observer.beginTransactionEnd());
         Assert.assertNull(observer.tagRuntimeCall(null, null));
         Assert.assertEquals(observer.payloadSize(text("a"), null), 0);
-        Assert.assertNull(SolaceJmsTracingUtil.createHandlerContext(observer, "onMessage", null));
+        Assert.assertNull(SolaceJmsTracingUtil.createHandlerContext(observer, "onMessage", null, null));
         ObserverContext context = new ObserverContext();
         observer.tagRuntimeContext(context, null);
         Assert.assertTrue(context.getAllTags().isEmpty());
@@ -412,7 +431,7 @@ public class SolaceJmsEventObserverTest {
         observer.tagRuntimeContext(context, "override");
         Assert.assertEquals(context.getTag("destination.template").getValue(), "override");
         // With only metrics on, the handler context is a plain one that carries the tags
-        ObserverContext handler = SolaceJmsTracingUtil.createHandlerContext(observer, "onMessage", null);
+        ObserverContext handler = SolaceJmsTracingUtil.createHandlerContext(observer, "onMessage", null, null);
         Assert.assertEquals(handler.getClass(), ObserverContext.class);
         Assert.assertEquals(handler.getTag("module").getValue(), "solace.jms");
     }

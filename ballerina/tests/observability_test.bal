@@ -379,8 +379,8 @@ function testObservedAutoAckListener() returns error? {
     test:assertTrue(waitForTotal(errorQueue, {"event.stage": "settled", "event.outcome": "accepted"}, 2.0),
             "The messages whose handler failed were not settled");
     test:assertEquals(eventTotal(errorQueue, {"event.stage": "settled"}), 2.0);
-    test:assertEquals(metricSum("event_inprogress", queue), 0.0);
-    test:assertEquals(metricSum("event_inprogress", errorQueue), 0.0);
+    test:assertTrue(waitForNoneInflight(queue), "Messages are still in flight");
+    test:assertTrue(waitForNoneInflight(errorQueue), "Messages whose handler failed are still in flight");
     test:assertTrue(metricsNamed("event_databinding_duration_seconds", queue,
             {"handler.name": "onMessage", "error.type": "none"}).length() > 0, "Data binding duration not recorded");
     observe:Metric[] requests = metricsNamed("requests_total", queue, {"protocol": "smf"});
@@ -462,7 +462,7 @@ function testObservedCallerSettlement() returns error? {
     check sendAll(OBS_LISTENER_ACK_QUEUE, "hold", "ack");
     test:assertTrue(waitForTotal(ackQueue, {"event.stage": "settled", "event.outcome": "accepted",
         "handler.name": "onMessage"}, 2.0), "The acknowledge did not settle two messages");
-    test:assertEquals(metricSum("event_inprogress", ackQueue), 0.0);
+    test:assertTrue(waitForNoneInflight(ackQueue), "Messages are still in flight");
 
     // Rolled back on the first delivery and committed on the second
     map<string> txQueue = {"destination.template": OBS_LISTENER_TX_QUEUE, "type": "listener"};
@@ -471,7 +471,7 @@ function testObservedCallerSettlement() returns error? {
             "The commit did not settle the message");
     test:assertEquals(eventTotal(txQueue, {"event.stage": "settled", "event.outcome": "released"}), 1.0);
     test:assertEquals(eventTotal(txQueue, {"event.stage": "received", "event.outcome": "success"}), 2.0);
-    test:assertEquals(metricSum("event_inprogress", txQueue), 0.0);
+    test:assertTrue(waitForNoneInflight(txQueue), "Messages are still in flight");
     check obsListener.gracefulStop();
 }
 
@@ -656,6 +656,12 @@ isolated function waitForTotal(map<string> filter, map<string> moreTags, float e
     final readonly & map<string> tags = filter.cloneReadOnly();
     final readonly & map<string> more = moreTags.cloneReadOnly();
     return waitUntil(isolated function() returns boolean => eventTotal(tags, more) >= expected);
+}
+
+// A settlement is counted just before its messages leave the gauge, so a test that waited for the count waits for both
+isolated function waitForNoneInflight(map<string> filter) returns boolean {
+    final readonly & map<string> tags = filter.cloneReadOnly();
+    return waitUntil(isolated function() returns boolean => metricSum("event_inprogress", tags) == 0.0);
 }
 
 isolated function metricSum(string name, map<string> filter, map<string> moreTags = {}) returns float {

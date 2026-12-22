@@ -228,15 +228,26 @@ task stopSolaceServer() {
     }
 }
 
+// The build may replace or delete tests/Config.toml only while it is exactly what the build last copied there, or the
+// template itself. Any other content is the developer's own.
+def testConfigSource = file("${project.projectDir}/tests/resources/config-test.toml")
+def testConfig = file("${project.projectDir}/tests/Config.toml")
+def testConfigRecord = file("${project.projectDir}/build/copied-test-config.toml")
+def isTestConfigFromBuild = {
+    testConfig.text == testConfigSource.text ||
+            (testConfigRecord.exists() && testConfig.text == testConfigRecord.text)
+}
+
 tasks.register('copyTestConfig') {
     description = 'Copies the test configuration to tests/Config.toml, from which bal test reads it.'
-    def source = file("${project.projectDir}/tests/resources/config-test.toml")
-    def target = file("${project.projectDir}/tests/Config.toml")
-    inputs.file(source)
-    outputs.file(target)
-    // A Config.toml the build did not write is the developer's own: it is left alone
-    onlyIf { !target.exists() || target.text.startsWith(source.readLines().first()) }
-    doLast { target.text = source.text }
+    inputs.file(testConfigSource)
+    outputs.file(testConfig)
+    onlyIf { !testConfig.exists() || isTestConfigFromBuild() }
+    doLast {
+        testConfig.text = testConfigSource.text
+        testConfigRecord.parentFile.mkdirs()
+        testConfigRecord.text = testConfigSource.text
+    }
 }
 
 // The tests read their metrics and spans through ballerinai/observe, which the runtime only has once the stdlibs are copied
@@ -244,11 +255,8 @@ updateTomlFiles.dependsOn copyStdlibs
 
 clean {
     delete 'build'
-    def testConfig = file("${project.projectDir}/tests/Config.toml")
-    def testConfigSource = file("${project.projectDir}/tests/resources/config-test.toml")
-    // Only the Config.toml that copyTestConfig wrote; one the developer wrote is kept
     doFirst {
-        if (testConfig.exists() && testConfig.text.startsWith(testConfigSource.readLines().first())) {
+        if (testConfig.exists() && isTestConfigFromBuild()) {
             project.delete(testConfig)
         }
     }

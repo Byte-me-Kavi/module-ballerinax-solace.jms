@@ -25,6 +25,7 @@ import io.ballerina.lib.solace.jms.ModuleUtils;
 import io.ballerina.lib.solace.jms.consumer.MessageConverter;
 import io.ballerina.lib.solace.jms.observability.SolaceJmsEventObserver;
 import io.ballerina.lib.solace.jms.observability.SolaceJmsObservabilityConstants;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsPendingWork;
 import io.ballerina.lib.solace.jms.observability.SolaceJmsTracingUtil;
 import io.ballerina.runtime.api.Runtime;
 import io.ballerina.runtime.api.concurrent.StrandMetadata;
@@ -75,13 +76,13 @@ public class MessageDispatcher {
         this.observer = observer;
     }
 
-    public void onMessage(Message message, OnMsgCallback onMsgCallback) {
+    public void onMessage(Message message, OnMsgCallback onMsgCallback, SolaceJmsPendingWork work) {
         Thread.startVirtualThread(() -> {
             try {
                 boolean isConcurrentSafe = nativeService.isOnMessageMethodIsolated();
                 Object[] params = getOnMessageParams(message);
                 StrandMetadata metadata = new StrandMetadata(isConcurrentSafe,
-                        observedProperties(SolaceJmsObservabilityConstants.HANDLER_ON_MESSAGE, message));
+                        observedProperties(SolaceJmsObservabilityConstants.HANDLER_ON_MESSAGE, message, work));
                 Object result = ballerinaRuntime.callMethod(
                         nativeService.getConsumerService(), ON_MESSAGE_METHOD, metadata, params);
                 onMsgCallback.notifySuccess(result);
@@ -102,8 +103,8 @@ public class MessageDispatcher {
     }
 
     // The strand properties the runtime starts the span and the metrics of a handler run from
-    private Map<String, Object> observedProperties(String handlerName, Message message) {
-        ObserverContext context = SolaceJmsTracingUtil.createHandlerContext(observer, handlerName, message);
+    private Map<String, Object> observedProperties(String handlerName, Message message, SolaceJmsPendingWork work) {
+        ObserverContext context = SolaceJmsTracingUtil.createHandlerContext(observer, handlerName, message, work);
         if (context == null) {
             return null;
         }
@@ -170,7 +171,7 @@ public class MessageDispatcher {
                 BError error = CommonUtils.createError("Failed to fetch the message", t);
                 boolean isConcurrentSafe = nativeService.isOnErrorMethodIsolated();
                 StrandMetadata metadata = new StrandMetadata(isConcurrentSafe,
-                        observedProperties(SolaceJmsObservabilityConstants.HANDLER_ON_ERROR, message));
+                        observedProperties(SolaceJmsObservabilityConstants.HANDLER_ON_ERROR, message, null));
                 Object result = ballerinaRuntime.callMethod(
                         nativeService.getConsumerService(), ON_ERROR_METHOD, metadata, error);
                 onErrorCallback.notifySuccess(result);

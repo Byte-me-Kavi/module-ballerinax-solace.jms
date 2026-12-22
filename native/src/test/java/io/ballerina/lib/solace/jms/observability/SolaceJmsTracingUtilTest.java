@@ -167,7 +167,7 @@ public class SolaceJmsTracingUtilTest {
     public void testNothingIsTracedWhenTracingIsOff() {
         SolaceJmsTracingUtil.injectTraceContext(new ObserverContext(), null);
         SolaceJmsTracingUtil.tracePublish(new ObserverContext(), null, null, 0);
-        SolaceJmsTracingUtil.traceReceive(null, null, null);
+        SolaceJmsTracingUtil.traceReceive(null, null, null, null);
         SolaceJmsTracingUtil.traceAcknowledge(null, null, "accepted", null);
         SolaceJmsTracingUtil.traceTransactionEnd(null, "committed", false, null);
     }

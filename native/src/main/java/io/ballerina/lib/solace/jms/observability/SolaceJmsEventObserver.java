@@ -376,10 +376,13 @@ public final class SolaceJmsEventObserver {
     /**
      * Records one message arriving. It stays in flight until it is settled, unless the provider acknowledges it on
      * delivery or the broker keeps no state for it.
+     *
+     * @return the work the message was added to, to pass with its span to {@link SolaceJmsTracingUtil}, or {@code null}
+     * when nothing will settle it
      */
-    public void received(Message message) {
+    public SolaceJmsPendingWork received(Message message) {
         if (!enabled) {
-            return;
+            return null;
         }
         try {
             linkState(true);
@@ -390,7 +393,9 @@ public final class SolaceJmsEventObserver {
             switch (settlement) {
                 case ON_DELIVERY -> reportStage(SolaceJmsObservabilityConstants.STAGE_SETTLED,
                         SolaceJmsObservabilityConstants.OUTCOME_ACCEPTED, NONE, handlerName(), 1);
-                case ON_RETURN, EXPLICIT, TRANSACTED -> track();
+                case ON_RETURN, EXPLICIT, TRANSACTED -> {
+                    return track();
+                }
                 default -> {
                     // Direct messages are never settled
                 }
@@ -398,16 +403,20 @@ public final class SolaceJmsEventObserver {
         } catch (Throwable t) {
             LOGGER.log(Level.FINE, "Failed to record a received Solace JMS message", t);
         }
+        return null;
     }
 
-    private void track() {
+    private SolaceJmsPendingWork track() {
+        SolaceJmsPendingWork work;
         synchronized (pendingLock) {
             if (closed) {
-                return;
+                return null;
             }
-            pending.addReceived();
+            work = pending;
+            work.addReceived();
         }
         reportInflight(1);
+        return work;
     }
 
     /**
@@ -441,7 +450,21 @@ public final class SolaceJmsEventObserver {
     }
 
     /**
-     * Keeps the span that handled a message, for the settlement or commit that covers it to link to.
+     * Keeps the span that handled a received message, for the settlement or commit that covers it to link to.
+     *
+     * @param work what {@link #received} returned. When the message is no longer pending, such as after a connection
+     *             loss, the span is dropped: what settles next does not cover it
+     */
+    void addSpanSource(SolaceJmsPendingWork work, SolaceJmsPendingWork.SpanSource source) {
+        synchronized (pendingLock) {
+            if (work == pending) {
+                addSpanSource(source);
+            }
+        }
+    }
+
+    /**
+     * Keeps the span of a send, for the commit that covers it to link to.
      */
     void addSpanSource(SolaceJmsPendingWork.SpanSource source) {
         if (settlement != Settlement.EXPLICIT && settlement != Settlement.TRANSACTED) {

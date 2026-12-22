@@ -237,8 +237,8 @@ public final class Actions {
                                                             ObserverContext callContext, Message message,
                                                             BTypedesc bTypedesc)
             throws JMSException, BallerinaSolaceException {
-        observer.received(message);
-        SolaceJmsTracingUtil.traceReceive(callContext, observer, message);
+        SolaceJmsPendingWork work = observer.received(message);
+        SolaceJmsTracingUtil.traceReceive(callContext, observer, message, work);
         long startNanos = System.nanoTime();
         BMap<BString, Object> ballerinaMessage;
         try {

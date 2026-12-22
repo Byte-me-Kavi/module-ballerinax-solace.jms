@@ -20,6 +20,7 @@ package io.ballerina.lib.solace.jms.listener;
 
 import io.ballerina.lib.solace.jms.observability.SolaceJmsEventObserver;
 import io.ballerina.lib.solace.jms.observability.SolaceJmsObservabilityConstants;
+import io.ballerina.lib.solace.jms.observability.SolaceJmsPendingWork;
 
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -55,7 +56,7 @@ public class MessageReceiver implements MessageListener {
 
     @Override
     public void onMessage(Message message) {
-        observer.received(message);
+        SolaceJmsPendingWork work = observer.received(message);
         if (closed.get()) {
             observer.skipped(SolaceJmsObservabilityConstants.NONE);
             observer.listenerReturned();
@@ -63,7 +64,7 @@ public class MessageReceiver implements MessageListener {
         }
         Semaphore semaphore = new Semaphore(0);
         OnMsgCallback callback = new OnMsgCallback(semaphore);
-        this.messageDispatcher.onMessage(message, callback);
+        this.messageDispatcher.onMessage(message, callback, work);
         try {
             semaphore.acquire();
         } catch (InterruptedException e) {

@@ -134,8 +134,11 @@ public final class SolaceJmsTracingUtil {
      * Tags the span of a receive call with the message it returned and links it to the span that published the
      * message: the receive span has its own parent, the caller's code. The span is kept for the settlement of the
      * message to link to.
+     *
+     * @param work what {@link SolaceJmsEventObserver#received} returned for the message
      */
-    public static void traceReceive(ObserverContext context, SolaceJmsEventObserver observer, Message message) {
+    public static void traceReceive(ObserverContext context, SolaceJmsEventObserver observer, Message message,
+                                    SolaceJmsPendingWork work) {
         BSpan span = spanOf(context);
         if (span == null) {
             return;
@@ -147,7 +150,7 @@ public final class SolaceJmsTracingUtil {
             if (!publishContext.isEmpty()) {
                 new SolaceJmsSpanLink(publishContext, identity).addTo(span);
             }
-            observer.addSpanSource(new SolaceJmsPendingWork.SpanSource(span.extractContextAsHttpHeaders(),
+            observer.addSpanSource(work, new SolaceJmsPendingWork.SpanSource(span.extractContextAsHttpHeaders(),
                     publishContext, identity));
         } catch (Throwable t) {
             LOGGER.log(Level.FINE, "Failed to trace a Solace JMS receive", t);
@@ -160,10 +163,12 @@ public final class SolaceJmsTracingUtil {
      * runtime's handler metrics.
      *
      * @param message the message the handler runs for, or {@code null} when there is none
+     * @param work    what {@link SolaceJmsEventObserver#received} returned for the message, or {@code null} when the
+     *                handler does not settle it
      * @return the context, or {@code null} when observability is off
      */
     public static ObserverContext createHandlerContext(SolaceJmsEventObserver observer, String handlerName,
-                                                       Message message) {
+                                                       Message message, SolaceJmsPendingWork work) {
         if (!observer.isEnabled()) {
             return null;
         }
@@ -183,8 +188,8 @@ public final class SolaceJmsTracingUtil {
             }
             ObserverContext context = new SolaceJmsDeliveryObserverContext(publishContext, spanTags);
             observer.tagRuntimeContext(context, null);
-            if (message != null && SolaceJmsObservabilityConstants.HANDLER_ON_MESSAGE.equals(handlerName)) {
-                observer.addSpanSource(new SolaceJmsPendingWork.SpanSource(context, publishContext,
+            if (message != null && work != null) {
+                observer.addSpanSource(work, new SolaceJmsPendingWork.SpanSource(context, publishContext,
                         identityTags(message)));
             }
             return context;
